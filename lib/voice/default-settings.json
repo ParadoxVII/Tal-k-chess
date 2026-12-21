@@ -1,7 +1,7 @@
 {
   "preferredAsrSource": "browser",
-  "engine": "LegalMoveBot",
-  "difficulty": "medium",
+  "engine": "TalBot",
+  "character": "ember",
   "uiThemeMode": "system",
   "chessboardTheme": "classic",
   "muted": false,

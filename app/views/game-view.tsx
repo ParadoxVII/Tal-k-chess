@@ -3,10 +3,15 @@
 import { ChessBoard } from "@/app/components/game/chess-board";
 import { GameHeader } from "@/app/components/game/game-header";
 import { GameSidebar } from "@/app/components/game/game-sidebar";
+import { OpponentPanel } from "@/app/components/game/opponent-panel";
+import { OpponentStrip, TakenPieces } from "@/app/components/game/opponent-strip";
+import { ratingFor } from "@/app/components/game/constants";
+import { material } from "@/lib/chess/material";
 import { useGameController } from "@/app/hooks/use-game-controller";
 
 export function GameView() {
   const controller = useGameController();
+  const { taken, lost, lead } = material(controller.history, controller.playerColor);
 
   return (
     <main
@@ -19,8 +24,6 @@ export function GameView() {
           status={controller.status}
           soundOn={controller.soundOn}
           side={controller.side}
-          preset={controller.preset}
-          customSkill={controller.customSkill}
           voice={controller.voice}
           voiceSilenceMs={controller.voiceSilenceMs}
           boardSidebarGap={controller.boardSidebarGap}
@@ -34,8 +37,6 @@ export function GameView() {
           onToggleSound={() => controller.setSoundOn(!controller.soundOn)}
           onReset={() => controller.reset()}
           onChangeSide={controller.changeSide}
-          onChangePreset={controller.setPreset}
-          onChangeCustomSkill={controller.setCustomSkill}
           onChangeVoice={controller.setVoice}
           onChangeVoiceSilenceMs={controller.setVoiceSilenceMs}
           onChangeBoardSidebarGap={controller.setBoardSidebarGap}
@@ -45,11 +46,25 @@ export function GameView() {
         />
 
         <div
-          className="mx-auto grid w-full max-w-[1400px] grid-cols-1 min-[600px]:grid-cols-2"
+          className="mx-auto grid w-full max-w-[1240px] grid-cols-1 min-[900px]:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]"
           style={{ gap: `${controller.boardSidebarGap}px` }}
         >
           <section className="min-w-0">
+            <div className="mx-auto max-w-[min(760px,calc(100dvh-15rem))] max-[899px]:max-w-[760px]">
+              <OpponentStrip
+                character={controller.character}
+                rating={ratingFor(controller.skill)}
+                line={controller.line}
+                isThinking={controller.isThinking}
+                taken={lost}
+                lead={-lead}
+              />
+            </div>
             <ChessBoard
+              hint={controller.hint}
+              sacrificeCount={controller.sacrificeCount}
+              moveCount={controller.history.length}
+              evaluation={controller.showEval ? controller.evaluation : null}
               game={controller.game}
               orientedBoard={controller.orientedBoard}
               selected={controller.selected}
@@ -64,6 +79,9 @@ export function GameView() {
               onCancelPromotion={controller.cancelPromotion}
               onPlayAgain={() => controller.reset()}
             />
+            <p className="mx-auto mt-2 flex min-h-6 max-w-[min(760px,calc(100dvh-15rem))] items-center gap-2 text-sm font-bold max-[899px]:max-w-[760px]">
+              You <TakenPieces taken={taken} lead={lead} />
+            </p>
           </section>
 
           <GameSidebar
@@ -75,7 +93,24 @@ export function GameView() {
             supported={controller.supported}
             voiceHotkey={controller.voiceHotkey}
             onToggleListening={controller.toggleListening}
-          />
+          >
+            <OpponentPanel
+              character={controller.character}
+              skill={controller.skill}
+              aggression={controller.aggression}
+              training={controller.training}
+              showEval={controller.showEval}
+              coach={controller.coach}
+              canHint={controller.isPlayerTurn && !controller.isThinking && !controller.gameOverInfo}
+              onPick={controller.pickCharacter}
+              onSkill={controller.setSkill}
+              onAggression={controller.setAggression}
+              onTraining={controller.changeTraining}
+              onShowEval={controller.setShowEval}
+              onHint={() => void controller.showHint()}
+              onTakeBack={controller.undo}
+            />
+          </GameSidebar>
         </div>
       </div>
     </main>

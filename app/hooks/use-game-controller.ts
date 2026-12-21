@@ -2,7 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess, Move } from "chess.js";
-import { LegalMoveBot } from "@/lib/chess/legal-move-bot";
+import { characterById, pickLine, type Mood } from "@/lib/chess/characters";
+import { TalBot } from "@/lib/chess/tal-bot";
+import type { CoachNote } from "@/app/components/game/opponent-panel";
 import { describeMove } from "@/lib/voice/describe-move";
 import { parseSpokenMove } from "@/lib/voice/parse-move";
 import {
@@ -10,26 +12,42 @@ import {
   useVoiceInput,
 } from "@/lib/voice/use-voice-input";
 import { useVoiceOutput } from "@/lib/voice/use-voice-output";
-import { files, presets, Side } from "@/app/components/game/constants";
+import { files, Side } from "@/app/components/game/constants";
 import defaultSettings from "@/lib/voice/default-settings.json";
+
+type Grade = { lost: number; played: Move; better: Move; hadMistakeToPunish: boolean };
+
+function coachNote({ lost, played, better, hadMistakeToPunish }: Grade, name: string): CoachNote {
+  if (hadMistakeToPunish && lost < 60)
+    return { tone: "good", text: `You found it! ${played.san} punishes ${name}'s mistake.` };
+  if (hadMistakeToPunish)
+    return { tone: "warn", text: `${name}'s mistake got away. The punishing move was ${better.san}. Take it back and try it?`, canTakeBack: true };
+  if (lost < 25) return { tone: "good", text: `${played.san} is one of the best moves here.` };
+  if (lost < 90) return { tone: "good", text: `${played.san} is fine. ${better.san} was slightly stronger.` };
+  if (lost < 200) return { tone: "warn", text: `${played.san} is an inaccuracy. ${better.san} was better.`, canTakeBack: true };
+  return { tone: "bad", text: `${played.san} is a blunder. Look for ${better.san} instead.`, canTakeBack: true };
+}
 
 export function useGameController() {
   const [game, setGame] = useState(() => new Chess());
   const [selected, setSelected] = useState<string | null>(null);
   const [history, setHistory] = useState<Move[]>([]);
-  const mapDifficultyToPreset = (d: string) => {
-    const normal = d?.toLowerCase?.();
-    if (!normal) return "Intermediate";
-    if (normal === "easy" || normal === "beginner") return "Beginner";
-    if (normal === "hard" || normal === "master") return "Master";
-    if (normal === "custom") return "Custom";
-    return "Intermediate";
-  };
-
-  const [preset, setPreset] = useState<string>(
-    mapDifficultyToPreset(defaultSettings.difficulty as string),
-  );
-  const [customSkill, setCustomSkill] = useState(10);
+  const [characterId, setCharacterId] = useState<string>(defaultSettings.character);
+  const character = characterById(characterId);
+  const [skill, setSkill] = useState(character.skill);
+  const [aggression, setAggression] = useState(character.aggression);
+  const [training, setTraining] = useState(false);
+  const [showEval, setShowEval] = useState(false);
+  const [line, setLine] = useState<{ text: string; mood: Mood; id: number }>({
+    text: character.lines.greet[0],
+    mood: "greet",
+    id: 0,
+  });
+  const [coach, setCoach] = useState<CoachNote | null>(null);
+  const [hint, setHint] = useState<{ from: string; to: string } | null>(null);
+  const [sacrificeCount, setSacrificeCount] = useState(0);
+  /** Latest engine score in centipawns, from the player's side. */
+  const [evaluation, setEvaluation] = useState(0);
   const [side, setSide] = useState<Side>("white");
   const [playerColor, setPlayerColor] = useState<"w" | "b">("w");
   const [isThinking, setIsThinking] = useState(false);
@@ -75,7 +93,14 @@ export function useGameController() {
     normalizeHotkey(defaultSettings.hotkeys?.toggleVoice),
   );
 
-  const engineRef = useRef<LegalMoveBot | null>(null);
+  const engineRef = useRef<TalBot | null>(null);
+  /** Changes with every new game or undo, so late engine answers are ignored. */
+  const gameTokenRef = useRef(0);
+  const lastScoreRef = useRef(0);
+  const lastLineRef = useRef("");
+  const quizRef = useRef(false);
+  /** Best move and score on the player's current turn, used to grade what they play. */
+  const baselineRef = useRef<{ fen: string; move: string; score: number; quiz: boolean } | null>(null);
   const engineFenRef = useRef<string | null>(null);
   const illegalTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { speak } = useVoiceOutput();
@@ -86,15 +111,6 @@ export function useGameController() {
     if (pgnText) clone.loadPgn(pgnText);
     return clone;
   }, []);
-
-  const options =
-    preset === "Custom"
-      ? {
-          skillLevel: customSkill,
-          depth: Math.max(2, Math.round(customSkill * 0.7)),
-          timeLimitMs: 1800,
-        }
-      : presets[preset];
 
   const isPlayerTurn = game.turn() === playerColor;
   const board = useMemo(
@@ -137,6 +153,16 @@ export function useGameController() {
     [history],
   );
 
+  const say = useCallback(
+    (mood: Mood) => {
+      const text = pickLine(character, mood, lastLineRef.current);
+      lastLineRef.current = text;
+      setLine((previous) => ({ text, mood, id: previous.id + 1 }));
+      return text;
+    },
+    [character],
+  );
+
   const commitGame = useCallback(
     (next: Chess) => {
       setGame(next);
@@ -151,41 +177,125 @@ export function useGameController() {
             ? "Checkmate — you win!"
             : "Checkmate — you lose",
         );
+        if (winner === playerColor) say("loss");
+        setEvaluation(winner === playerColor ? 5000 : -5000);
       } else if (next.isDraw()) {
         setStatus("Draw");
+        setEvaluation(0);
       } else {
         setStatus(next.turn() === playerColor ? "Your move" : "Thinking…");
       }
     },
-    [playerColor],
+    [playerColor, say],
+  );
+
+  /** Grades the player's last move by comparing the position before and after it. */
+  const gradeLastMove = useCallback(
+    async (engine: TalBot, position: Chess, previousFens: string[]) => {
+      const before = baselineRef.current;
+      baselineRef.current = null;
+      const played = position.history({ verbose: true }).at(-1) as Move | undefined;
+      if (!before || !played || before.fen !== played.before) return null;
+      const after = await engine.analyse(position.fen(), 350, previousFens);
+      const found = played.lan === before.move;
+      const lost = found ? 0 : Math.max(0, before.score + after.score);
+      const better = new Chess(before.fen).move({
+        from: before.move.slice(0, 2),
+        to: before.move.slice(2, 4),
+        promotion: before.move[4],
+      });
+      return { lost, played, better, hadMistakeToPunish: before.quiz };
+    },
+    [],
   );
 
   const makeEngineMove = useCallback(
     async (position: Chess) => {
+      const token = gameTokenRef.current;
+      const stale = () => gameTokenRef.current !== token;
       setIsThinking(true);
       setStatus("Thinking…");
+      setHint(null);
       try {
         const engine = engineRef.current;
         if (!engine) throw new Error("Engine unavailable");
+        const started = performance.now();
+        const past = position.history({ verbose: true }) as Move[];
+        const previousFens = past.map((move) => move.before);
+        const humanMove = past.at(-1);
 
-        const best = await engine.getBestMove(position.fen(), options);
-        if (!best) throw new Error("Engine returned no move");
+        const grade = training ? await gradeLastMove(engine, position, previousFens) : null;
+        if (stale()) return;
+        if (grade) setCoach(coachNote(grade, character.name));
+
+        const botMoves = Math.floor(past.length / 2);
+        const reply = await engine.think(position.fen(), {
+          skillLevel: skill,
+          aggression,
+          timeLimitMs: skill >= 18 ? 2000 : 1000,
+          previousFens,
+          makeMistake: training && botMoves >= 3 && botMoves % 4 === 3,
+        });
+        // An instant reply feels robotic, so give weaker opponents a beat too.
+        const pause = 550 - (performance.now() - started);
+        if (pause > 0) await new Promise((resolve) => setTimeout(resolve, pause));
+        if (stale()) return;
 
         const bot = cloneGame(position);
         const botMove = bot.move({
-          from: best.slice(0, 2),
-          to: best.slice(2, 4),
-          promotion: best[4],
+          from: reply.move.slice(0, 2),
+          to: reply.move.slice(2, 4),
+          promotion: reply.move[4],
         }) as Move | null;
 
-        if (!botMove) throw new Error(`Engine returned illegal move: ${best}`);
+        if (!botMove) throw new Error(`Engine returned illegal move: ${reply.move}`);
 
         commitGame(bot);
+        const swing = reply.score - lastScoreRef.current;
+        lastScoreRef.current = reply.score;
+        setEvaluation(-reply.score);
 
-        if (soundOn) {
-          speak(describeMove(botMove.san), voice);
+        const sacrificed = reply.sacrifice >= 150 && reply.score > -150 && !reply.punishedBy;
+        if (sacrificed) setSacrificeCount((count) => count + 1);
+        if (reply.punishedBy) {
+          setCoach({ tone: "quiz", text: `${character.name} just made a deliberate mistake with ${botMove.san}. What punishes it? Tap Hint if you're stuck.` });
         }
+
+        const mood: Mood = bot.isCheckmate()
+          ? "win"
+          : bot.isDraw()
+            ? "draw"
+            : reply.punishedBy
+              ? "mistake"
+              : sacrificed
+                ? "sacrifice"
+                : reply.mateIn && reply.mateIn > 0 && reply.mateIn <= 6
+                  ? "mateSoon"
+                  : swing > 180 && past.length > 2
+                    ? "blunder"
+                    : bot.isCheck()
+                      ? "check"
+                      : grade?.hadMistakeToPunish && grade.lost < 60
+                        ? "niceMove"
+                        : botMove.captured
+                          ? "capture"
+                          : humanMove?.captured
+                            ? "lostPiece"
+                            : Math.random() < 0.5
+                              ? "idle"
+                              : reply.score > 350
+                                ? "winning"
+                                : reply.score < -350
+                                  ? "losing"
+                                  : "idle";
+        // Quiet moves only get a comment now and then.
+        const talk = mood !== "idle" || past.length < 2 || Math.random() < 0.4;
+        const text = talk ? say(mood) : "";
+        quizRef.current = Boolean(reply.punishedBy);
+
+        if (soundOn) speak(`${describeMove(botMove.san)}. ${text}`, voice, character.speech);
       } catch (error) {
+        if (stale()) return;
         const message =
           error instanceof Error ? error.message : "Unknown engine error";
         console.error("Engine move failed", {
@@ -195,10 +305,10 @@ export function useGameController() {
         });
         setStatus(`Engine unavailable — ${message}`);
       } finally {
-        setIsThinking(false);
+        if (!stale()) setIsThinking(false);
       }
     },
-    [cloneGame, commitGame, options, soundOn, speak, voice],
+    [aggression, character, cloneGame, commitGame, gradeLastMove, say, skill, soundOn, speak, training, voice],
   );
 
   const playHumanMove = useCallback(
@@ -282,6 +392,11 @@ export function useGameController() {
     if (popped.length === 0) return;
     const poppedChrono = [...popped].reverse();
     setRedoStack((stack) => [...poppedChrono, ...stack]);
+    // Replaying the same move must wake the engine again.
+    engineFenRef.current = null;
+    quizRef.current = false;
+    setCoach(null);
+    setHint(null);
     setGame(next);
     setHistory(next.history({ verbose: true }) as Move[]);
     setSelected(null);
@@ -314,6 +429,8 @@ export function useGameController() {
     }
     if (applied === 0) return;
     setRedoStack((stack) => stack.slice(applied));
+    setCoach(null);
+    setHint(null);
     setGame(next);
     setHistory(next.history({ verbose: true }) as Move[]);
     setSelected(null);
@@ -349,6 +466,16 @@ export function useGameController() {
               : "b";
       const fresh = new Chess();
       engineFenRef.current = null;
+      gameTokenRef.current += 1;
+      engineRef.current?.cancel();
+      lastScoreRef.current = 0;
+      quizRef.current = false;
+      baselineRef.current = null;
+      setCoach(null);
+      setHint(null);
+      setSacrificeCount(0);
+      setEvaluation(0);
+      say("greet");
       if (illegalTimeoutRef.current) clearTimeout(illegalTimeoutRef.current);
       setSide(nextSide);
       setPlayerColor(nextColor);
@@ -361,8 +488,34 @@ export function useGameController() {
       setStatus(nextColor === "w" ? "Your move" : "Thinking…");
       setIsThinking(false);
     },
-    [side],
+    [say, side],
   );
+
+  const pickCharacter = useCallback((id: string) => {
+    const next = characterById(id);
+    setCharacterId(id);
+    setSkill(next.skill);
+    setAggression(next.aggression);
+    const text = pickLine(next, "greet");
+    lastLineRef.current = text;
+    setLine((previous) => ({ text, mood: "greet", id: previous.id + 1 }));
+  }, []);
+
+  const changeTraining = useCallback((on: boolean) => {
+    setTraining(on);
+    setShowEval(on);
+    setCoach(null);
+    setHint(null);
+  }, []);
+
+  const showHint = useCallback(async () => {
+    const fen = game.fen();
+    const known = baselineRef.current;
+    const move = known?.fen === fen
+      ? known.move
+      : (await engineRef.current?.analyse(fen, 500))?.move;
+    if (move) setHint({ from: move.slice(0, 2), to: move.slice(2, 4) });
+  }, [game]);
 
   const changeSide = useCallback(
     (value: Side) => {
@@ -382,8 +535,8 @@ export function useGameController() {
   );
 
   const testVoice = useCallback(() => {
-    speak("Talk Chess works!", voice);
-  }, [speak, voice]);
+    speak(line.text, voice, character.speech);
+  }, [character, line.text, speak, voice]);
 
   const {
     isListening,
@@ -394,7 +547,7 @@ export function useGameController() {
   } = useVoiceInput(onTranscript, voiceSilenceMs);
 
   useEffect(() => {
-    engineRef.current = new LegalMoveBot();
+    engineRef.current = new TalBot();
     return () => engineRef.current?.dispose();
   }, []);
 
@@ -410,6 +563,23 @@ export function useGameController() {
       void makeEngineMove(game);
     }
   }, [game, isPlayerTurn, isThinking, makeEngineMove]);
+
+  // In training, look at the position on the player's turn so their move can be graded.
+  useEffect(() => {
+    if (!training || !isPlayerTurn || isThinking || game.isGameOver()) return;
+    const fen = game.fen();
+    if (baselineRef.current?.fen === fen) return;
+    const token = gameTokenRef.current;
+    const previousFens = (game.history({ verbose: true }) as Move[]).map((move) => move.before);
+    engineRef.current
+      ?.analyse(fen, 450, previousFens)
+      .then((best) => {
+        if (gameTokenRef.current !== token || !best.move) return;
+        baselineRef.current = { fen, move: best.move, score: best.score, quiz: quizRef.current };
+        setEvaluation(best.score);
+      })
+      .catch(() => {});
+  }, [game, isPlayerTurn, isThinking, training]);
 
   useEffect(() => {
     setVoiceReady(true);
@@ -462,8 +632,17 @@ export function useGameController() {
     game,
     selected,
     history,
-    preset,
-    customSkill,
+    character,
+    skill,
+    aggression,
+    training,
+    showEval,
+    line,
+    coach,
+    hint,
+    sacrificeCount,
+    evaluation,
+    isPlayerTurn,
     side,
     playerColor,
     isThinking,
@@ -477,7 +656,6 @@ export function useGameController() {
     isListening,
     transcript,
     supported,
-    options,
     orientedBoard,
     lastMove,
     pgn,
@@ -487,8 +665,13 @@ export function useGameController() {
     voiceSilenceMs,
     boardSidebarGap,
     voiceHotkey,
-    setPreset,
-    setCustomSkill,
+    pickCharacter,
+    setSkill,
+    setAggression,
+    changeTraining,
+    setShowEval,
+    showHint,
+    undo,
     setVoice,
     setSoundOn,
     setUiThemeMode,

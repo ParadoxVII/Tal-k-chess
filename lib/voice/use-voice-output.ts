@@ -19,7 +19,11 @@ export function useVoiceOutput() {
     return voicesCache;
   }
 
-  function speak(text: string, preferredVoice: string) {
+  function speak(
+    text: string,
+    preferredVoice: string,
+    tone: { pitch: number; rate: number } = { pitch: 1, rate: 0.92 },
+  ) {
     if (typeof window === "undefined" || !window.speechSynthesis) return;
 
     const synth = window.speechSynthesis;
@@ -31,8 +35,8 @@ export function useVoiceOutput() {
 
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = "en-US";
-    utterance.rate = 0.92;
-    utterance.pitch = 1;
+    utterance.rate = tone.rate;
+    utterance.pitch = tone.pitch;
 
     const voices = ensureVoicesLoaded();
     const match =

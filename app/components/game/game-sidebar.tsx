@@ -10,6 +10,7 @@ type GameSidebarProps = {
   supported: boolean;
   voiceHotkey: string;
   onToggleListening: () => void;
+  children?: React.ReactNode;
 };
 
 export function GameSidebar({
@@ -21,9 +22,11 @@ export function GameSidebar({
   supported,
   voiceHotkey,
   onToggleListening,
+  children,
 }: GameSidebarProps) {
   return (
-    <aside className="flex flex-col gap-5">
+    <aside className="flex flex-col gap-4">
+      {children}
       <button
         onClick={onToggleListening}
         disabled={!supported || isThinking}

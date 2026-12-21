@@ -3,7 +3,6 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
-  ChevronDown,
   Menu,
   Moon,
   RotateCcw,
@@ -20,8 +19,6 @@ type GameHeaderProps = {
   status: string;
   soundOn: boolean;
   side: Side;
-  preset: string;
-  customSkill: number;
   voice: string;
   voiceSilenceMs: number;
   boardSidebarGap: number;
@@ -31,8 +28,6 @@ type GameHeaderProps = {
   onToggleSound: () => void;
   onReset: () => void;
   onChangeSide: (side: Side) => void;
-  onChangePreset: (preset: string) => void;
-  onChangeCustomSkill: (skill: number) => void;
   onChangeVoice: (voice: string) => void;
   onChangeVoiceSilenceMs: (ms: number) => void;
   onChangeBoardSidebarGap: (gap: number) => void;
@@ -47,8 +42,6 @@ export function GameHeader({
   status,
   soundOn,
   side,
-  preset,
-  customSkill,
   voice,
   voiceSilenceMs,
   boardSidebarGap,
@@ -58,8 +51,6 @@ export function GameHeader({
   onToggleSound,
   onReset,
   onChangeSide,
-  onChangePreset,
-  onChangeCustomSkill,
   onChangeVoice,
   onChangeVoiceSilenceMs,
   onChangeBoardSidebarGap,
@@ -143,7 +134,7 @@ export function GameHeader({
       {menuOpen && (
         <div
           ref={menuRef}
-          className="absolute right-0 top-full z-30 mt-2 w-80 max-w-[calc(100vw-2.5rem)] rounded-2xl border border-line bg-card p-5 shadow-xl"
+          className="absolute right-0 top-full z-30 mt-2 w-80 max-h-[80dvh] max-w-[calc(100vw-2.5rem)] overflow-y-auto rounded-2xl border border-line bg-card p-5 shadow-xl"
         >
           <p className="mb-2 text-xs font-bold uppercase tracking-[.16em] text-muted-foreground">
             Opponent
@@ -164,47 +155,6 @@ export function GameHeader({
             <option value="black">Black</option>
             <option value="random">Random</option>
           </select>
-
-          <label
-            className="mb-2 block text-xs font-semibold text-muted-foreground"
-            htmlFor="difficulty"
-          >
-            Playing strength
-          </label>
-          <div className="relative mb-4">
-            <select
-              id="difficulty"
-              value={preset}
-              onChange={(e) => onChangePreset(e.target.value)}
-              className="w-full appearance-none rounded-lg border border-line bg-background px-3 py-2 text-sm font-semibold"
-            >
-              <option>Beginner</option>
-              <option>Intermediate</option>
-              <option>Master</option>
-              <option>Custom</option>
-            </select>
-            <ChevronDown
-              className="pointer-events-none absolute right-3 top-2.5 text-muted-foreground"
-              size={16}
-            />
-          </div>
-
-          {preset === "Custom" && (
-            <label className="mb-4 block text-xs font-semibold text-muted-foreground">
-              Skill level
-              <input
-                type="range"
-                min="0"
-                max="20"
-                value={customSkill}
-                onChange={(e) => onChangeCustomSkill(Number(e.target.value))}
-                className="mt-3 w-full accent-brand"
-              />
-              <span className="float-right font-mono text-brand">
-                {customSkill}/20
-              </span>
-            </label>
-          )}
 
           <hr className="my-4 border-line" />
 
