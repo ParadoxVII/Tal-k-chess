@@ -60,12 +60,16 @@ export function useGameController() {
   const [chessboardTheme, setChessboardTheme] = useState<string>(
     (defaultSettings.chessboardTheme as string) ?? "classic",
   );
-  // Derive darkMode from uiThemeMode for backward compatibility with existing UI
-  const darkMode =
-    uiThemeMode === "dark" ||
-    (uiThemeMode === "system" &&
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-color-scheme: dark)").matches);
+  // Read after mount, so the first render matches the server's.
+  const [systemDark, setSystemDark] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const update = () => setSystemDark(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const darkMode = uiThemeMode === "dark" || (uiThemeMode === "system" && systemDark);
   const [voiceReady, setVoiceReady] = useState(false);
   const [pendingPromotion, setPendingPromotion] = useState<{
     from: string;
