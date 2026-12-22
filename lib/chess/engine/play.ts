@@ -12,7 +12,6 @@ export type PlayRequest = {
   timeMs: number;
   /** Training mode: play a deliberate, punishable mistake on this move if there is a fair one. */
   makeMistake?: boolean;
-  nodes?: number;
   random?: () => number;
 };
 
@@ -101,8 +100,8 @@ export function choosePlay(req: PlayRequest): PlayReply {
     return reply(best.move, best.score, depth);
   }
 
-  const scale = req.skill >= 20 ? 1 : 0.04 * Math.pow(25, (req.skill - 14) / 6);
-  const nodes = req.nodes ? req.nodes * scale : req.skill >= 20 ? undefined : 250000 * scale;
+  // Below full strength the search gets a node budget: about 500 at skill 14, rising to 60,000 at 19.
+  const nodes = req.skill >= 20 ? undefined : Math.round(500 * Math.pow(300, (req.skill - 14) / 6));
   const hunting = req.aggression > 0.3 && legal.length > 1;
   const main = search.best({ timeMs: req.timeMs * (hunting ? 0.65 : 1), nodes });
 

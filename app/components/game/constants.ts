@@ -24,8 +24,13 @@ export const voiceOptions = [
   "Thomas",
 ];
 
-/** Measured strength at a few skill levels; the slider interpolates between them. */
-const RATING_ANCHORS: [skill: number, rating: number][] = [[0, 300], [1, 400], [6, 800], [11, 1300], [16, 1700], [20, 2100]];
+/**
+ * Approximate ratings from matches against Stockfish 11 limited to 1350-2300
+ * (see README); the slider interpolates between them.
+ */
+const RATING_ANCHORS: [skill: number, rating: number][] = [
+  [0, 400], [1, 450], [6, 900], [11, 1450], [13, 1700], [16, 1800], [18, 2100], [20, 2250],
+];
 
 export function ratingFor(skill: number): number {
   const upper = Math.max(1, RATING_ANCHORS.findIndex(([s]) => s >= skill));
