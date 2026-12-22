@@ -1,98 +1,70 @@
 "use client";
 
-let voicesCache: SpeechSynthesisVoice[] = [];
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { characters, type Character } from "@/lib/chess/characters";
+import { AUTO_VOICE, castVoices, listVoices, type VoiceOption } from "@/lib/voice/voices";
 
-function logVoiceOutputError(message: string, detail?: unknown) {
-  if (typeof console !== "undefined" && typeof console.error === "function") {
-    console.error(`[voice-output] ${message}`, detail ?? {});
-  }
-}
+const synth = () => (typeof window === "undefined" ? undefined : window.speechSynthesis);
 
 export function useVoiceOutput() {
-  function ensureVoicesLoaded() {
-    if (typeof window === "undefined" || !window.speechSynthesis) return [];
+  const [voices, setVoices] = useState<VoiceOption[]>([]);
 
-    if (voicesCache.length === 0) {
-      voicesCache = window.speechSynthesis.getVoices();
-    }
+  // Voices arrive late in most browsers, and Safari doesn't always announce them.
+  useEffect(() => {
+    const speech = synth();
+    if (!speech) return;
+    let tries = 0;
+    const refresh = () => {
+      const found = listVoices(speech.getVoices());
+      setVoices((known) =>
+        known.length === found.length && known.every((v, i) => v.id === found[i].id) ? known : found);
+      return found.length > 0;
+    };
+    const timer = setInterval(() => { if (refresh() || ++tries > 20) clearInterval(timer); }, 250);
+    speech.addEventListener?.("voiceschanged", refresh);
+    return () => {
+      clearInterval(timer);
+      speech.removeEventListener?.("voiceschanged", refresh);
+    };
+  }, []);
 
-    return voicesCache;
-  }
+  // iOS only allows speech after a tap has produced some, so use the first tap for a silent one.
+  useEffect(() => {
+    const unlock = () => {
+      const silent = new SpeechSynthesisUtterance(" ");
+      silent.volume = 0;
+      synth()?.speak(silent);
+    };
+    if (!synth()) return;
+    window.addEventListener("click", unlock, { once: true });
+    return () => window.removeEventListener("click", unlock);
+  }, []);
 
-  function speak(text: string, preferredVoice: string) {
-    if (typeof window === "undefined" || !window.speechSynthesis) return;
+  const cast = useMemo(() => castVoices(characters, voices), [voices]);
 
-    const synth = window.speechSynthesis;
-    synth.cancel();
+  const voiceFor = useCallback(
+    (character: Character, choice: string) =>
+      (choice === AUTO_VOICE ? undefined : voices.find((v) => v.id === choice)) ?? cast[character.id],
+    [cast, voices],
+  );
 
-    if (typeof synth.resume === "function") {
-      synth.resume();
-    }
+  const speak = useCallback(
+    (text: string, character: Character, choice: string) => {
+      const speech = synth();
+      if (!speech) return;
+      speech.cancel();
+      speech.resume();
+      const utterance = new SpeechSynthesisUtterance(text);
+      const voice = voiceFor(character, choice)?.voice;
+      if (voice) utterance.voice = voice;
+      // Safari ignores the chosen voice when its language doesn't match the utterance's.
+      utterance.lang = voice?.lang.replace("_", "-") ?? "en-US";
+      utterance.rate = character.speech.rate;
+      utterance.pitch = character.speech.pitch;
+      speech.speak(utterance);
+    },
+    [voiceFor],
+  );
 
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = "en-US";
-    utterance.rate = 0.92;
-    utterance.pitch = 1;
-
-    const voices = ensureVoicesLoaded();
-    const match =
-      voices.find((item) => item.name === preferredVoice) ?? voices[0] ?? null;
-
-    if (match) {
-      utterance.voice = match;
-    }
-
-    // On mobile browsers (especially iOS Safari/Chrome), voices may not be ready
-    // yet and the speech synthesis API can be blocked until a user interaction.
-    // Speak immediately with the best available fallback instead of waiting forever.
-    try {
-      synth.speak(utterance);
-      console.log("Speaking:", text, "with voice:", match?.name ?? "default");
-    } catch (error) {
-      logVoiceOutputError("speech synthesis failed on initial speak", {
-        preferredVoice,
-        text,
-        error,
-      });
-    }
-
-    // If voices are still loading, refresh once when they become available.
-    if (voices.length === 0) {
-      const handleVoicesChanged = () => {
-        const refreshedVoices = synth.getVoices();
-        const refreshedMatch =
-          refreshedVoices.find((item) => item.name === preferredVoice) ??
-          refreshedVoices[0];
-
-        if (refreshedMatch) {
-          utterance.voice = refreshedMatch;
-        }
-
-        // Re-issue the speak call with the final voice selection if possible.
-        try {
-          synth.speak(utterance);
-        } catch (error) {
-          logVoiceOutputError("speech synthesis failed after voice refresh", {
-            preferredVoice,
-            text,
-            error,
-          });
-        }
-      };
-
-      synth.addEventListener("voiceschanged", handleVoicesChanged, {
-        once: true,
-      });
-    }
-  }
-
-  // Initialize voices cache and listen for updates
-  if (typeof window !== "undefined" && window.speechSynthesis) {
-    window.speechSynthesis.addEventListener("voiceschanged", () => {
-      voicesCache = window.speechSynthesis.getVoices();
-    });
-    voicesCache = window.speechSynthesis.getVoices();
-  }
-
-  return { speak };
+  return { speak, voices, voiceFor };
 }
