@@ -1,29 +1,5 @@
 export const files = ["a", "b", "c", "d", "e", "f", "g", "h"];
 
-export const pieceGlyph: Record<string, string> = {
-  p: "♟︎",
-  n: "♞︎",
-  b: "♝︎",
-  r: "♜︎",
-  q: "♛︎",
-  k: "♚︎",
-};
-
-export const voiceOptions = [
-  "Default voice",
-  "Samantha",
-  "Karen",
-  "Moira",
-  "Victoria",
-  "Daniel",
-  "Alex",
-  "Google UK English Female",
-  "Google US English",
-  "Microsoft Zira",
-  "Microsoft Hazel",
-  "Thomas",
-];
-
 /**
  * Approximate ratings from matches against Stockfish 11 limited to 1350-2300
  * (see README); the slider interpolates between them.

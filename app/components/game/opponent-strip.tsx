@@ -1,6 +1,6 @@
 import { Avatar } from "@/app/components/game/avatar";
 import type { Character, Mood } from "@/lib/chess/characters";
-import { pieceGlyph } from "@/app/components/game/constants";
+import { PieceIcon } from "@/app/components/game/piece-icon";
 
 type OpponentStripProps = {
   character: Character;
@@ -39,9 +39,9 @@ export function OpponentStrip({ character, rating, line, isThinking, taken, lead
 export function TakenPieces({ taken, lead }: { taken: string[]; lead: number }) {
   if (!taken.length) return null;
   return (
-    <span className="text-base leading-none tracking-[-.18em] text-muted-foreground">
-      {taken.map((piece) => pieceGlyph[piece]).join("")}
-      {lead > 0 && <span className="ml-2 font-mono text-xs tracking-normal">+{lead}</span>}
+    <span className="flex flex-wrap items-center text-muted-foreground">
+      {taken.map((piece, i) => <PieceIcon key={i} type={piece} className="-mr-1 size-4" />)}
+      {lead > 0 && <span className="ml-2.5 font-mono text-xs">+{lead}</span>}
     </span>
   );
 }

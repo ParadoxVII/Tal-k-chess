@@ -37,6 +37,8 @@ This file gives coding agents quick, repository-specific context for making safe
 - `app/components/game/game-sidebar.tsx`: Holds the opponent panel, voice control and move history.
 - `app/components/game/opponent-panel.tsx`: Character picker, strength and style sliders, training mode and coach notes.
 - `app/components/game/opponent-strip.tsx`: The opponent's face, speech bubble and captured pieces.
+- `app/components/game/game-actions.tsx`: Offer draw and Resign buttons.
+- `app/components/game/piece-icon.tsx`: SVG chess pieces. Don't go back to Unicode chess characters: they render differently per system, and the pawn can turn into an emoji.
 - `app/components/game/avatar.tsx`: Animated SVG faces.
 - `app/components/game/constants.ts`: Shared UI/game constants.
 - `lib/chess/engine/position.ts`: 0x88 board, move generation, hashing, static exchange evaluation.
@@ -48,7 +50,9 @@ This file gives coding agents quick, repository-specific context for making safe
 - `lib/chess/types.ts`: Shared chess bot types.
 - `lib/voice/parse-move.ts`: Spoken-text to legal move parsing.
 - `lib/voice/use-voice-input.ts`: Browser speech recognition hook.
+- `lib/voice/voices.ts`: Lists the device's own English voices and gives each character a different one. Never hard-code a voice name as if it must exist.
 - `lib/voice/use-voice-output.ts`: Speech synthesis hook.
+- `lib/chess/lines.ts`: What each character says, by situation.
 
 ## Guardrails For Changes
 - Keep browser-only APIs (`window`, `speechSynthesis`, `SpeechRecognition`, `Worker`) in client-side code.
@@ -67,10 +71,10 @@ This file gives coding agents quick, repository-specific context for making safe
 - Voice transcript should map to legal moves; illegal/unknown input should not mutate position.
 - Clicking a selected square again (or pressing Escape) deselects it; clicking another own piece re-selects instead of attempting an illegal move.
 - An illegal move attempt briefly flashes the from/to squares red (`illegalFlash` state, auto-clears) instead of silently failing.
-- Checkmate/draw shows an overlay (win/lose/draw) with a "Play again" button; the overlay is derived from `game.isCheckmate()`/`game.isDraw()`, not separate state.
+- Checkmate/draw shows an overlay (win/lose/draw) with a "Play again" button; the overlay is derived from the `chess.js` game, plus `agreedEnd` for resignations and agreed draws. Check `isOver`, not `game.isGameOver()`, before allowing moves.
 
 ## Known Constraints
-- Tests cover the engine only (`tests/`). UI and voice still need a manual play-through.
+- Tests cover the engine, voice casting and lines (`tests/`). UI and voice still need a manual play-through.
 - Prefer type-checking and manual play-through for regressions:
   - move legality
   - engine turn progression

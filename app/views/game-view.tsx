@@ -1,6 +1,7 @@
 "use client";
 
 import { ChessBoard } from "@/app/components/game/chess-board";
+import { GameActions } from "@/app/components/game/game-actions";
 import { GameHeader } from "@/app/components/game/game-header";
 import { GameSidebar } from "@/app/components/game/game-sidebar";
 import { OpponentPanel } from "@/app/components/game/opponent-panel";
@@ -25,6 +26,8 @@ export function GameView() {
           soundOn={controller.soundOn}
           side={controller.side}
           voice={controller.voice}
+          voices={controller.voices}
+          voiceNote={controller.voiceNote}
           voiceSilenceMs={controller.voiceSilenceMs}
           boardSidebarGap={controller.boardSidebarGap}
           voiceHotkey={controller.voiceHotkey}
@@ -79,9 +82,15 @@ export function GameView() {
               onCancelPromotion={controller.cancelPromotion}
               onPlayAgain={() => controller.reset()}
             />
-            <p className="mx-auto mt-2 flex min-h-6 max-w-[min(760px,calc(100dvh-15rem))] items-center gap-2 text-sm font-bold max-[899px]:max-w-[760px]">
+            <div className="mx-auto mt-3 flex min-h-9 flex-wrap max-w-[min(760px,calc(100dvh-15rem))] items-center gap-2 text-sm font-bold max-[899px]:max-w-[760px]">
               You <TakenPieces taken={taken} lead={lead} />
-            </p>
+              <GameActions
+                canResign={controller.canResign}
+                canOfferDraw={controller.canOfferDraw}
+                onResign={controller.resign}
+                onOfferDraw={() => void controller.offerDraw()}
+              />
+            </div>
           </section>
 
           <GameSidebar

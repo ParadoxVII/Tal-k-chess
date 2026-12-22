@@ -3,7 +3,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chess, Move } from "chess.js";
 import { characterById, pickLine, type Mood } from "@/lib/chess/characters";
+import { linesFor } from "@/lib/chess/lines";
 import { TalBot } from "@/lib/chess/tal-bot";
+import type { GameOverInfo } from "@/app/components/game/chess-board";
 import type { CoachNote } from "@/app/components/game/opponent-panel";
 import { describeMove } from "@/lib/voice/describe-move";
 import { parseSpokenMove } from "@/lib/voice/parse-move";
@@ -39,7 +41,7 @@ export function useGameController() {
   const [training, setTraining] = useState(false);
   const [showEval, setShowEval] = useState(false);
   const [line, setLine] = useState<{ text: string; mood: Mood; id: number }>({
-    text: character.lines.greet[0],
+    text: linesFor[character.id].greet[0],
     mood: "greet",
     id: 0,
   });
@@ -70,12 +72,15 @@ export function useGameController() {
     return () => query.removeEventListener("change", update);
   }, []);
   const darkMode = uiThemeMode === "dark" || (uiThemeMode === "system" && systemDark);
-  const [voiceReady, setVoiceReady] = useState(false);
   const [pendingPromotion, setPendingPromotion] = useState<{
     from: string;
     to: string;
     color: "w" | "b";
   } | null>(null);
+  /** How the game ended when it wasn't on the board. Null while playing. */
+  const [agreedEnd, setAgreedEnd] = useState<"resigned" | "draw" | null>(null);
+  /** Move count at the last declined draw offer, so it can't be repeated every move. */
+  const [drawOfferedAt, setDrawOfferedAt] = useState<number | null>(null);
   const [redoStack, setRedoStack] = useState<Move[]>([]);
   const [illegalFlash, setIllegalFlash] = useState<{
     from: string;
@@ -101,13 +106,18 @@ export function useGameController() {
   /** Changes with every new game or undo, so late engine answers are ignored. */
   const gameTokenRef = useRef(0);
   const lastScoreRef = useRef(0);
-  const lastLineRef = useRef("");
+  /** Lines said lately, so nobody repeats themselves. */
+  const recentLinesRef = useRef<string[]>([]);
   const quizRef = useRef(false);
   /** Best move and score on the player's current turn, used to grade what they play. */
   const baselineRef = useRef<{ fen: string; move: string; score: number; quiz: boolean } | null>(null);
   const engineFenRef = useRef<string | null>(null);
   const illegalTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const { speak } = useVoiceOutput();
+  const { speak, voices, voiceFor } = useVoiceOutput();
+  const castVoice = voiceFor(character, voice);
+  const voiceNote = castVoice
+    ? `${character.name} speaks as ${castVoice.label}.`
+    : "This device has no English voices, so its default is used.";
 
   const cloneGame = useCallback((source: Chess) => {
     const clone = new Chess();
@@ -134,16 +144,19 @@ export function useGameController() {
   );
 
   const lastMove = history.at(-1);
-  const gameOverInfo = useMemo(() => {
-    if (game.isCheckmate()) {
-      return {
-        type: "checkmate" as const,
-        winner: (game.turn() === "w" ? "b" : "w") as "w" | "b",
-      };
-    }
-    if (game.isDraw()) return { type: "draw" as const };
+  const gameOverInfo = useMemo((): GameOverInfo | null => {
+    if (agreedEnd === "resigned")
+      return { type: "resigned", winner: playerColor === "w" ? "b" : "w" };
+    if (agreedEnd === "draw") return { type: "draw", reason: "Agreed by both sides" };
+    if (game.isCheckmate())
+      return { type: "checkmate", winner: game.turn() === "w" ? "b" : "w" };
+    if (game.isStalemate()) return { type: "draw", reason: "Stalemate" };
+    if (game.isThreefoldRepetition()) return { type: "draw", reason: "Same position three times" };
+    if (game.isInsufficientMaterial()) return { type: "draw", reason: "Not enough pieces left to win" };
+    if (game.isDraw()) return { type: "draw", reason: "Fifty moves without progress" };
     return null;
-  }, [game]);
+  }, [agreedEnd, game, playerColor]);
+  const isOver = gameOverInfo !== null;
   const pgn = useMemo(
     () =>
       history
@@ -159,12 +172,20 @@ export function useGameController() {
 
   const say = useCallback(
     (mood: Mood) => {
-      const text = pickLine(character, mood, lastLineRef.current);
-      lastLineRef.current = text;
+      const text = pickLine(character, mood, recentLinesRef.current);
       setLine((previous) => ({ text, mood, id: previous.id + 1 }));
       return text;
     },
     [character],
+  );
+
+  /** Says a line out loud as well as in the bubble. */
+  const announce = useCallback(
+    (mood: Mood) => {
+      const text = say(mood);
+      if (soundOn) speak(text, character, voice);
+    },
+    [character, say, soundOn, speak, voice],
   );
 
   const commitGame = useCallback(
@@ -181,16 +202,17 @@ export function useGameController() {
             ? "Checkmate — you win!"
             : "Checkmate — you lose",
         );
-        if (winner === playerColor) say("loss");
+        if (winner === playerColor) announce("loss");
         setEvaluation(winner === playerColor ? 5000 : -5000);
       } else if (next.isDraw()) {
         setStatus("Draw");
+        if (next.turn() !== playerColor) announce("draw");
         setEvaluation(0);
       } else {
         setStatus(next.turn() === playerColor ? "Your move" : "Thinking…");
       }
     },
-    [playerColor, say],
+    [announce, playerColor],
   );
 
   /** Grades the player's last move by comparing the position before and after it. */
@@ -265,6 +287,7 @@ export function useGameController() {
           setCoach({ tone: "quiz", text: `${character.name} just made a deliberate mistake with ${botMove.san}. What punishes it? Tap Hint if you're stuck.` });
         }
 
+        const pieces = bot.board().flat().filter((p) => p && p.type !== "p" && p.type !== "k").length;
         const mood: Mood = bot.isCheckmate()
           ? "win"
           : bot.isDraw()
@@ -281,23 +304,29 @@ export function useGameController() {
                       ? "check"
                       : grade?.hadMistakeToPunish && grade.lost < 60
                         ? "niceMove"
+                        : botMove.captured === "q"
+                          ? "takesQueen"
                         : botMove.captured
                           ? "capture"
                           : humanMove?.captured
                             ? "lostPiece"
+                          : humanMove?.isKingsideCastle() || humanMove?.isQueensideCastle()
+                            ? "playerCastles"
                             : Math.random() < 0.5
                               ? "idle"
                               : reply.score > 350
                                 ? "winning"
                                 : reply.score < -350
                                   ? "losing"
-                                  : "idle";
+                                  : pieces <= 5
+                                    ? "endgame"
+                                    : "idle";
         // Quiet moves only get a comment now and then.
-        const talk = mood !== "idle" || past.length < 2 || Math.random() < 0.4;
+        const talk = !["idle", "endgame"].includes(mood) || past.length < 2 || Math.random() < 0.45;
         const text = talk ? say(mood) : "";
         quizRef.current = Boolean(reply.punishedBy);
 
-        if (soundOn) speak(`${describeMove(botMove.san)}. ${text}`, voice, character.speech);
+        if (soundOn) speak(`${describeMove(botMove.san)}. ${text}`, character, voice);
       } catch (error) {
         if (stale()) return;
         const message =
@@ -317,7 +346,7 @@ export function useGameController() {
 
   const playHumanMove = useCallback(
     async (from: string, to: string, promotion?: string) => {
-      if (isThinking || !isPlayerTurn || game.isGameOver()) return;
+      if (isThinking || !isPlayerTurn || isOver) return;
       const next = cloneGame(game);
       try {
         next.move({ from, to, promotion: promotion ?? "q" });
@@ -334,12 +363,12 @@ export function useGameController() {
       }
       commitGame(next);
     },
-    [cloneGame, commitGame, game, isPlayerTurn, isThinking],
+    [cloneGame, commitGame, game, isOver, isPlayerTurn, isThinking],
   );
 
   const handleSquare = useCallback(
     (square: string) => {
-      if (isThinking || !isPlayerTurn || pendingPromotion) return;
+      if (isThinking || !isPlayerTurn || pendingPromotion || isOver) return;
       if (selected) {
         if (selected === square) {
           setSelected(null);
@@ -374,6 +403,7 @@ export function useGameController() {
     },
     [
       game,
+      isOver,
       isPlayerTurn,
       isThinking,
       pendingPromotion,
@@ -384,7 +414,7 @@ export function useGameController() {
   );
 
   const undo = useCallback(() => {
-    if (isThinking || pendingPromotion || history.length === 0) return;
+    if (isThinking || pendingPromotion || agreedEnd || history.length === 0) return;
     const next = cloneGame(game);
     const popped: Move[] = [];
     while (next.history().length > 0) {
@@ -408,6 +438,7 @@ export function useGameController() {
     setIllegalFlash(null);
     setStatus(next.turn() === playerColor ? "Your move" : "Thinking…");
   }, [
+    agreedEnd,
     cloneGame,
     game,
     history.length,
@@ -417,7 +448,7 @@ export function useGameController() {
   ]);
 
   const redo = useCallback(() => {
-    if (isThinking || pendingPromotion || redoStack.length === 0) return;
+    if (isThinking || pendingPromotion || agreedEnd || redoStack.length === 0) return;
     const next = cloneGame(game);
     let applied = 0;
     while (applied < redoStack.length) {
@@ -441,7 +472,7 @@ export function useGameController() {
     setPendingPromotion(null);
     setIllegalFlash(null);
     setStatus(next.turn() === playerColor ? "Your move" : "Thinking…");
-  }, [cloneGame, game, isThinking, pendingPromotion, playerColor, redoStack]);
+  }, [agreedEnd, cloneGame, game, isThinking, pendingPromotion, playerColor, redoStack]);
 
   const resolvePromotion = useCallback(
     (promotion: "q" | "r" | "b" | "n") => {
@@ -479,6 +510,8 @@ export function useGameController() {
       setHint(null);
       setSacrificeCount(0);
       setEvaluation(0);
+      setAgreedEnd(null);
+      setDrawOfferedAt(null);
       say("greet");
       if (illegalTimeoutRef.current) clearTimeout(illegalTimeoutRef.current);
       setSide(nextSide);
@@ -495,13 +528,70 @@ export function useGameController() {
     [say, side],
   );
 
+  /** Ends the game without a move, dropping anything the engine was working on. */
+  const endGame = useCallback((how: "resigned" | "draw") => {
+    gameTokenRef.current += 1;
+    engineRef.current?.cancel();
+    baselineRef.current = null;
+    setAgreedEnd(how);
+    setIsThinking(false);
+    setSelected(null);
+    setPendingPromotion(null);
+    setCoach(null);
+    setHint(null);
+    setStatus(how === "draw" ? "Draw agreed" : "You resigned");
+  }, []);
+
+  const canResign = !isOver && history.length > 0;
+  const canOfferDraw =
+    !isOver && isPlayerTurn && !isThinking && history.length >= 2 &&
+    (drawOfferedAt === null || history.length >= drawOfferedAt + 6);
+
+  const resign = useCallback(() => {
+    if (!canResign) return;
+    endGame("resigned");
+    announce("playerResigns");
+  }, [announce, canResign, endGame]);
+
+  const offerDraw = useCallback(async () => {
+    const engine = engineRef.current;
+    if (!canOfferDraw || !engine) return;
+    const token = gameTokenRef.current;
+    setIsThinking(true);
+    setStatus("Considering your draw…");
+    try {
+      const past = history.map((move) => move.before);
+      const [{ score }] = await Promise.all([
+        engine.analyse(game.fen(), 500, past),
+        new Promise((resolve) => setTimeout(resolve, 900)),
+      ]);
+      if (gameTokenRef.current !== token) return;
+      const botScore = -score;
+      // Nobody agrees to a draw in the opening, however level it is.
+      const deadEven = history.length >= 60 && Math.abs(botScore) < 25;
+      if (history.length >= 20 && (botScore <= character.drawLimit || deadEven)) {
+        endGame("draw");
+        announce("drawAccepted");
+        return;
+      }
+      setDrawOfferedAt(history.length);
+      setIsThinking(false);
+      setStatus("Draw declined, your move");
+      announce("drawDeclined");
+    } catch (error) {
+      if (gameTokenRef.current !== token) return;
+      console.error("Draw offer failed", error);
+      setIsThinking(false);
+      setStatus("Your move");
+    }
+  }, [announce, canOfferDraw, character, endGame, game, history]);
+
   const pickCharacter = useCallback((id: string) => {
     const next = characterById(id);
     setCharacterId(id);
     setSkill(next.skill);
     setAggression(next.aggression);
-    const text = pickLine(next, "greet");
-    lastLineRef.current = text;
+    const text = pickLine(next, "greet", recentLinesRef.current);
     setLine((previous) => ({ text, mood: "greet", id: previous.id + 1 }));
   }, []);
 
@@ -539,7 +629,7 @@ export function useGameController() {
   );
 
   const testVoice = useCallback(() => {
-    speak(line.text, voice, character.speech);
+    speak(line.text, character, voice);
   }, [character, line.text, speak, voice]);
 
   const {
@@ -559,18 +649,18 @@ export function useGameController() {
     const fen = game.fen();
     if (
       !isPlayerTurn &&
-      !game.isGameOver() &&
+      !isOver &&
       !isThinking &&
       engineFenRef.current !== fen
     ) {
       engineFenRef.current = fen;
       void makeEngineMove(game);
     }
-  }, [game, isPlayerTurn, isThinking, makeEngineMove]);
+  }, [game, isOver, isPlayerTurn, isThinking, makeEngineMove]);
 
   // In training, look at the position on the player's turn so their move can be graded.
   useEffect(() => {
-    if (!training || !isPlayerTurn || isThinking || game.isGameOver()) return;
+    if (!training || !isPlayerTurn || isThinking || isOver) return;
     const fen = game.fen();
     if (baselineRef.current?.fen === fen) return;
     const token = gameTokenRef.current;
@@ -583,11 +673,7 @@ export function useGameController() {
         setEvaluation(best.score);
       })
       .catch(() => {});
-  }, [game, isPlayerTurn, isThinking, training]);
-
-  useEffect(() => {
-    setVoiceReady(true);
-  }, []);
+  }, [game, isOver, isPlayerTurn, isThinking, training]);
 
   useEffect(() => {
     if (voiceError) setStatus(voiceError);
@@ -656,7 +742,12 @@ export function useGameController() {
     darkMode,
     uiThemeMode,
     chessboardTheme,
-    voiceReady,
+    voices,
+    voiceNote,
+    canResign,
+    canOfferDraw,
+    resign,
+    offerDraw,
     isListening,
     transcript,
     supported,

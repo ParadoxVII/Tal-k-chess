@@ -6,7 +6,7 @@
   "chessboardTheme": "classic",
   "muted": false,
   "speakMoves": true,
-  "preferredVoice": "Samantha",
+  "preferredVoice": "auto",
   "hotkeys": {
     "toggleVoice": "KeyV"
   },

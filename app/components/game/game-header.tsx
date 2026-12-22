@@ -11,7 +11,8 @@ import {
   VolumeX,
   X,
 } from "lucide-react";
-import { Side, voiceOptions } from "@/app/components/game/constants";
+import { Side } from "@/app/components/game/constants";
+import { AUTO_VOICE, type VoiceOption } from "@/lib/voice/voices";
 
 type GameHeaderProps = {
   darkMode: boolean;
@@ -20,6 +21,9 @@ type GameHeaderProps = {
   soundOn: boolean;
   side: Side;
   voice: string;
+  voices: VoiceOption[];
+  /** Which voice the current opponent speaks with, e.g. "Ember speaks as Daniel (UK)". */
+  voiceNote: string;
   voiceSilenceMs: number;
   boardSidebarGap: number;
   voiceHotkey: string;
@@ -43,6 +47,8 @@ export function GameHeader({
   soundOn,
   side,
   voice,
+  voices,
+  voiceNote,
   voiceSilenceMs,
   boardSidebarGap,
   voiceHotkey,
@@ -165,7 +171,7 @@ export function GameHeader({
             className="mb-2 block text-xs font-semibold text-muted-foreground"
             htmlFor="voice"
           >
-            Spoken move accent
+            Opponent voice
           </label>
           <select
             id="voice"
@@ -173,10 +179,12 @@ export function GameHeader({
             onChange={(e) => onChangeVoice(e.target.value)}
             className="w-full rounded-lg border border-line bg-background px-3 py-2 text-sm font-semibold"
           >
-            {voiceOptions.map((item) => (
-              <option key={item}>{item}</option>
+            <option value={AUTO_VOICE}>Automatic (one per character)</option>
+            {voices.map(({ id, label }) => (
+              <option key={id} value={id}>{label}</option>
             ))}
           </select>
+          <p className="mt-2 text-[11px] text-muted-foreground">{voiceNote}</p>
 
           <button
             type="button"

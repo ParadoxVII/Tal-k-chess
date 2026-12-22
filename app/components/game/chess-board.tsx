@@ -1,10 +1,13 @@
 import { Chess, Move } from "chess.js";
-import { files, pieceGlyph } from "@/app/components/game/constants";
+import { files } from "@/app/components/game/constants";
+import { PieceIcon, pieceColors } from "@/app/components/game/piece-icon";
 import { chessboardThemes } from "@/app/components/game/chessboard-themes";
 
 type PendingPromotion = { from: string; to: string; color: "w" | "b" };
 type IllegalFlash = { from: string; to: string };
-type GameOverInfo = { type: "checkmate"; winner: "w" | "b" } | { type: "draw" };
+export type GameOverInfo =
+  | { type: "checkmate" | "resigned"; winner: "w" | "b" }
+  | { type: "draw"; reason: string };
 
 type ChessBoardProps = {
   game: Chess;
@@ -74,8 +77,10 @@ export const ChessBoard = ({
             style={{ height: `${share}%`, background: playerColor === "w" ? "#ffffff" : "#2c2c2c" }} />
         </div>
       )}
-      <div className="relative mx-auto aspect-square w-full max-w-[760px] overflow-hidden rounded-2xl border border-line bg-card p-2 shadow-[0_18px_60px_rgba(34,65,53,.08)] sm:p-4">
-        <div key={`shake-${sacrificeCount}`} className={`${sacrificeCount ? "board-shake" : ""} grid aspect-square h-full grid-cols-8 overflow-hidden rounded-lg border border-line`} style={{ containerType: "inline-size" }}>
+      <div className="relative mx-auto w-full max-w-[760px] overflow-hidden rounded-2xl border border-line bg-card p-2 shadow-[0_18px_60px_rgba(34,65,53,.08)] sm:p-4">
+        {/* The square comes from this grid's own width. Giving it a percentage height inside a
+            padded square makes Safari ignore the padding and clip the last row and column. */}
+        <div key={`shake-${sacrificeCount}`} className={`${sacrificeCount ? "board-shake" : ""} grid aspect-square w-full grid-cols-8 grid-rows-8 overflow-hidden rounded-lg border border-line`} style={{ containerType: "inline-size" }}>
           {orientedBoard.flat().map((square) => {
             const piece = game.get(square as any);
             const light =
@@ -108,7 +113,7 @@ export const ChessBoard = ({
                         : "none",
                   animation: isIllegal ? "illegal-flash 0.5s ease-out" : "none",
                 }}
-                className="relative flex aspect-square min-h-0 items-center justify-center transition-colors"
+                className="relative flex min-h-0 min-w-0 items-center justify-center transition-colors"
               >
                 {col === 0 && (
                   <span className="coordinate left-[4%] top-[2%]" style={{ color: light ? theme.board.darkSquare : theme.board.lightSquare }}>
@@ -134,16 +139,10 @@ export const ChessBoard = ({
                         "--dx": `${(origin[0] - col) * 100}%`,
                         "--dy": `${(origin[1] - row) * 100}%`,
                       } as React.CSSProperties),
-                      WebkitTextStroke: piece.color === "w" ? "0.5cqw rgba(30,40,36,.85)" : undefined,
-                      paintOrder: "stroke fill",
-                      color:
-                        piece.color === "w"
-                          ? theme.pieces.light
-                          : theme.pieces.dark,
                     }}
-                    className={`relative flex size-full select-none items-center justify-center text-[9.6cqw] leading-none drop-shadow-[0_2px_1px_rgba(29,53,43,.42)] ${origin ? "piece-slide z-20" : ""} ${isSelected ? "-translate-y-[4%] scale-110" : ""}`}
+                    className={`relative flex size-full select-none items-center justify-center ${origin ? "piece-slide z-20" : ""} ${isSelected ? "-translate-y-[4%] scale-110" : ""}`}
                   >
-                    {pieceGlyph[piece.type]}
+                    <PieceIcon type={piece.type} className="size-[88%]" {...pieceColors(piece.color, theme.pieces)} />
                   </span>
                 )}
               </button>
@@ -174,17 +173,7 @@ export const ChessBoard = ({
                     aria-label={label}
                     className="flex size-14 items-center justify-center rounded-lg border border-line bg-background text-3xl hover:bg-muted"
                   >
-                    <span
-                      style={{
-                        color:
-                          pendingPromotion.color === "w"
-                            ? theme.pieces.light
-                            : theme.pieces.dark,
-                      }}
-                      className="drop-shadow-[0_2px_1px_rgba(29,53,43,.42)]"
-                    >
-                      {pieceGlyph[piece]}
-                    </span>
+                    <PieceIcon type={piece} className="size-10" {...pieceColors(pendingPromotion.color, theme.pieces)} />
                   </button>
                 ))}
               </div>
@@ -201,7 +190,7 @@ export const ChessBoard = ({
         {gameOverInfo && (
           <div className="absolute inset-0 z-20 flex items-center justify-center rounded-2xl p-4">
             <div className="animate-[pop-in_0.4s_ease-out] rounded-2xl border border-line bg-card px-8 py-7 text-center shadow-2xl">
-              {gameOverInfo.type === "checkmate" ? (
+              {gameOverInfo.type !== "draw" ? (
                 <>
                   <p
                     className={`text-3xl font-black ${gameOverInfo.winner === playerColor ? "text-brand" : "text-danger"}`}
@@ -211,7 +200,9 @@ export const ChessBoard = ({
                       : "Defeat"}
                   </p>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    Checkmate
+                    {gameOverInfo.type === "checkmate"
+                      ? "Checkmate"
+                      : "You resigned"}
                   </p>
                 </>
               ) : (
@@ -220,7 +211,7 @@ export const ChessBoard = ({
                     Draw
                   </p>
                   <p className="mt-2 text-sm text-muted-foreground">
-                    Nobody wins this time
+                    {gameOverInfo.reason}
                   </p>
                 </>
               )}
